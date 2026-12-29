@@ -73,7 +73,37 @@ you get the app and the volume, not what plays. The idle screen and apps without
 | `chromecast/set/<device>/quit`         | anything: closes the running app                                                                                               |
 
 `play` launches the default media receiver with the url; the content type is guessed from the
-url's extension when not given.
+url's extension when not given (`audio/mpeg` when the extension is not known). `quit` fails when
+no app is running.
+
+### Results
+
+Every command is answered once, on the same path under `result`, when it has settled:
+`chromecast/set/kitchen/volume` is answered on `chromecast/result/kitchen/volume`. Not retained.
+
+| payload                                                                   |                              |
+| ------------------------------------------------------------------------- | ---------------------------- |
+| `{"ok": true, "ts": 1798538400000}`                                       | the device took the command  |
+| `{"ok": false, "error": "Kitchen is not connected", "ts": 1798538400000}` | it did not: why, in one line |
+
+What `ok: true` stands for:
+
+| command                | `ok: true` when                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| `volume`, `muted`      | the device answered the request with its volume                                   |
+| `player_state`, `seek` | the media session of the running app answered with its status                     |
+| `play`                 | the default media receiver was launched and answered the load with a media status |
+| `quit`                 | the device answered the request to stop the running app                           |
+
+A command always settles. A request the device does not answer within 15 s ends as `ok: false`
+("no answer from Kitchen to the volume command within 15 s"; `play` is two requests, so 30 s at
+most), and one that is in flight when the connection goes ends at once. A command for an unknown
+device or item, with a value that does not parse, for a device that is not connected, or a
+`player_state` or `seek` while nothing plays that can be controlled is answered `ok: false` right
+away. The warn line in the log stays.
+
+`status/<device>/online` is set to `false` for every device when chromecast2mqtt stops; a `true`
+that a run left behind when it was killed is set right when the next run sees it.
 
 ## Home Assistant
 
