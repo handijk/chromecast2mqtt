@@ -15,8 +15,25 @@ permissions:
   id-token: write
 
 jobs:
+  # Nothing is published from a tag whose tests fail. The image had no such gate: its job ran beside
+  # the tests of the npm job, so an image could go out while they failed. Node 22 is the image's Node.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
   npm:
     runs-on: ubuntu-latest
+    needs: [test]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,12 +46,11 @@ jobs:
       # trusted publishing (OIDC) needs npm >= 11.5.1; node 22 bundles npm 10
       - run: npm install -g npm@latest
       - run: npm ci
-      - run: npm run lint
-      - run: npm test
       - run: npm publish --provenance --access public
 
   docker:
     runs-on: ubuntu-latest
+    needs: [test]
     steps:
       - uses: actions/checkout@v4
         with:
