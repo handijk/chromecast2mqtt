@@ -17,6 +17,8 @@ import {handle as handleInstall} from './lib/install.js';
 import {CastBridge} from './lib/bridge.js';
 import {CastDevice} from './lib/cast.js';
 import {discoveryModel} from './lib/hadiscovery.js';
+import {watchMdns} from './lib/mdns.js';
+import {withResult} from './lib/result.js';
 
 // castv2-client is CommonJS
 const require = createRequire(import.meta.url);
@@ -26,6 +28,12 @@ handleInstall(config);
 
 let bridge = null;
 let bonjour = null;
+
+/** mdns cannot work at all (the port is taken, no permission): finding devices is what this run is for. */
+function mdnsFailed(err) {
+    adapter.log.error(`mdns: ${(err && err.message) || err}; cannot look for cast devices`);
+    adapter.shutdown('mdns failure', 1);
+}
 
 const adapter = createAdapter({
     pkg,
@@ -41,7 +49,13 @@ const adapter = createAdapter({
             jsonPayloads: config.jsonPayloads,
             devices: bridge ? bridge.deviceList() : [],
         }),
-    onSet: (parts, value) => bridge.handleSet(parts, value),
+    // every command is answered on result/<path>: ok, or why not
+    onSet: withResult(
+        (parts, result) => adapter.publish(adapter.topic('result', ...parts), result),
+        (parts, value) => bridge.handleSet(parts, value),
+    ),
+    // what the broker still holds as "online" from an earlier run
+    subscriptions: {'status/+/online': ([key], value) => bridge.onRetainedOnline(key, value)},
     onShutdown: () => {
         bridge.stop();
         bonjour?.destroy();
@@ -64,6 +78,7 @@ bridge = new CastBridge({
         }),
     createBrowser: () => {
         bonjour = new Bonjour();
+        watchMdns(bonjour.server.mdns, {log: adapter.log, fatal: mdnsFailed});
         return bonjour.find({type: 'googlecast'});
     },
 });

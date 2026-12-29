@@ -4,7 +4,8 @@ import {EventEmitter} from 'node:events';
 
 import {CastBridge} from '../lib/bridge.js';
 
-const log = {info() {}, warn() {}, debug() {}, error() {}};
+const quiet = {info() {}, warn() {}, debug() {}, error() {}};
+const log = quiet;
 
 /** A CastDevice as the bridge sees it: events in, calls out. */
 class FakeCast extends EventEmitter {
@@ -83,7 +84,7 @@ function fakeAdapter() {
     };
 }
 
-function makeBridge(config = {}) {
+function makeBridge(config = {}, log = quiet) {
     const adapter = fakeAdapter();
     const calls = [];
     const casts = new Map();
@@ -181,5 +182,47 @@ describe('bridge', () => {
         await assert.rejects(bridge.handleSet(['kitchen', 'colour'], 1), /unknown item/);
         bridge.stop();
         assert.ok(calls.includes('kitchen: stopped') && calls.includes('browser stopped'));
+    });
+
+    test('stopping leaves no device online on the broker', () => {
+        const {bridge, adapter, casts} = makeBridge();
+        bridge.start();
+        bridge.browser.emit('up', service('Kitchen', 'k1', '10.0.0.5'));
+        bridge.browser.emit('up', service('Living Room', 'l1', '10.0.0.1'));
+        casts.get('kitchen').online();
+        casts.get('living_room').online();
+        assert.equal(adapter.status.get('kitchen/online'), true);
+        bridge.stop();
+        assert.equal(adapter.status.get('kitchen/online'), false);
+        assert.equal(adapter.status.get('living_room/online'), false);
+    });
+
+    test('"online" left on the broker by an earlier run is set right', () => {
+        const said = [];
+        const {bridge, adapter, casts} = makeBridge({}, {...quiet, info: (line) => said.push(line)});
+        bridge.start();
+        bridge.browser.emit('up', service('Kitchen', 'k1', '10.0.0.5'));
+        // a device this run never found, and one it found but has no connection to
+        bridge.onRetainedOnline('garage', true);
+        bridge.onRetainedOnline('kitchen', true);
+        assert.equal(adapter.status.get('garage/online'), false);
+        assert.equal(adapter.status.get('kitchen/online'), false);
+        assert.equal(said.filter((line) => line.includes('set to false')).length, 2);
+        // what is right stays: a connected device, and anything that is not `true`
+        casts.get('kitchen').online();
+        adapter.status.clear();
+        bridge.onRetainedOnline('kitchen', true);
+        bridge.onRetainedOnline('garage', false);
+        bridge.onRetainedOnline('attic', undefined);
+        assert.equal(adapter.status.size, 0);
+    });
+
+    test('a device mdns announces without an address is said, not dropped unseen', () => {
+        const warnings = [];
+        const {bridge, calls} = makeBridge({}, {...quiet, warn: (line) => warnings.push(line)});
+        bridge.start();
+        bridge.browser.emit('up', {name: 'Attic-a1', port: 8009, addresses: [], txt: {fn: 'Attic', id: 'a1'}});
+        assert.deepEqual(calls, []);
+        assert.deepEqual(warnings, ['mdns: "Attic" announced itself without an address; it is not connected']);
     });
 });
