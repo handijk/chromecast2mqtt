@@ -147,7 +147,18 @@ function world(overrides = {}) {
     };
 }
 
-const tick = () => new Promise((r) => setTimeout(r, 5));
+/**
+ * Lets what a test started come to rest. The fake answers one step per turn of the event loop
+ * (setImmediate; its longest chain, connect and then join, is two), so after the pause the loop
+ * gets turns of its own: on a machine that stalls for longer than the pause, the timer is due
+ * before the fake has answered anything.
+ */
+const tick = async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setImmediate(r));
+    }
+};
 /** Wait for something that is to happen (a busy machine makes timers late, never early). */
 async function until(what, check) {
     for (let i = 0; i < 500 && !check(); i++) {
