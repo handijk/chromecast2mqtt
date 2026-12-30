@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+### Fixed
+
+- `player_state` `stop` with nothing playing was answered `ok: false` ("nothing is playing that
+  can be controlled" on the idle screen, a TypeError from castv2-client for an app without a media
+  session), so whoever sends a stop to be sure got a failure each time. The device is now asked
+  what plays: with nothing playing the stop is answered `ok: true` and nothing is sent. It still
+  fails when that is not known (not connected, no report yet, an app whose media session cannot
+  be joined). A stop for a device that is not connected now says so, instead of "nothing is
+  playing that can be controlled".
+
 ## 0.2.0
 
 ### Added

@@ -74,7 +74,7 @@ you get the app and the volume, not what plays. The idle screen and apps without
 
 `play` launches the default media receiver with the url; the content type is guessed from the
 url's extension when not given (`audio/mpeg` when the extension is not known). `quit` fails when
-no app is running.
+no app is running. `stop` with nothing playing succeeds: nothing was left to stop.
 
 ### Results
 
@@ -92,15 +92,21 @@ What `ok: true` stands for:
 | ---------------------- | --------------------------------------------------------------------------------- |
 | `volume`, `muted`      | the device answered the request with its volume                                   |
 | `player_state`, `seek` | the media session of the running app answered with its status                     |
+| `player_state` `stop`  | also: nothing was playing (the idle screen, or a media session idle or absent)    |
 | `play`                 | the default media receiver was launched and answered the load with a media status |
 | `quit`                 | the device answered the request to stop the running app                           |
 
 A command always settles. A request the device does not answer within 15 s ends as `ok: false`
-("no answer from Kitchen to the volume command within 15 s"; `play` is two requests, so 30 s at
-most), and one that is in flight when the connection goes ends at once. A command for an unknown
-device or item, with a value that does not parse, for a device that is not connected, or a
-`player_state` or `seek` while nothing plays that can be controlled is answered `ok: false` right
-away. The warn line in the log stays.
+("no answer from Kitchen to the volume command within 15 s"; `play` and `stop` are two requests,
+so 30 s at most), and one that is in flight when the connection goes ends at once. A command for
+an unknown device or item, with a value that does not parse, for a device that is not connected,
+or a `player_state` or `seek` while nothing plays that can be controlled is answered `ok: false`
+right away. The warn line in the log stays.
+
+`stop` asks the device what plays before it stops it. With nothing playing it is answered
+`ok: true` and the log says "stop, and nothing was playing". It is `ok: false` when that is not
+known: the device is not connected, has not reported yet what runs, or runs an app whose media
+session cannot be joined (see above).
 
 `status/<device>/online` is set to `false` for every device when chromecast2mqtt stops; a `true`
 that a run left behind when it was killed is set right when the next run sees it.
