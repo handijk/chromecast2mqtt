@@ -43,6 +43,7 @@ class FakeCast extends EventEmitter {
     }
     async stopMedia() {
         this.calls.push(`${this.device.key}: stop`);
+        return this.playing === true;
     }
     async seek(s) {
         this.calls.push(`${this.device.key}: seek ${s}`);
@@ -157,6 +158,20 @@ describe('bridge', () => {
         assert.equal(calls.length, 1, 'the same device again is nothing new');
         bridge.seen({id: null, name: 'tv', host: '10.0.0.4', port: 8009});
         assert.equal(calls.at(-1), 'tv: move 10.0.0.4');
+    });
+
+    test('a stop succeeds with or without something playing, and the log says which', async () => {
+        const lines = [];
+        const {bridge, casts} = makeBridge({}, {...quiet, info: (line) => lines.push(line)});
+        bridge.start();
+        bridge.browser.emit('up', service('Kitchen', 'k1', '10.0.0.5'));
+        lines.length = 0;
+        casts.get('kitchen').playing = true;
+        await bridge.handleSet(['kitchen', 'player_state'], 'stop');
+        casts.get('kitchen').playing = false;
+        await bridge.handleSet(['kitchen', 'player_state'], 'stop');
+        assert.deepEqual(lines, ['Kitchen: stop', 'Kitchen: stop, and nothing was playing']);
+        bridge.stop();
     });
 
     test('commands go to the right device; unknown devices and items are refused', async () => {

@@ -13,7 +13,8 @@ const Receiver = {};
  * it emits only 'error' and 'status'; the end of the connection is a 'close' on the castv2
  * connection it wraps (`client.client`); closing twice throws; a request is answered only when
  * the device answers (`world.silent` names the requests it does not answer); `stop()` wants an
- * application it can close.
+ * application it can close; play, pause, stop and seek read the id of the media session the last
+ * status gave, and throw when there is none (lib/controllers/media.js, `sessionRequest`).
  */
 class FakeClient extends EventEmitter {
     constructor(world) {
@@ -103,21 +104,31 @@ class FakePlayer extends EventEmitter {
             cb(new Error(this.world.mediaError));
             return;
         }
+        this.currentSession = this.world.mediaStatus;
         cb(null, this.world.mediaStatus);
     }
+    session() {
+        if (!this.currentSession) {
+            throw new TypeError("Cannot read properties of undefined (reading 'mediaSessionId')");
+        }
+    }
     play(cb) {
+        this.session();
         this.calls.push('player.play');
         cb(null);
     }
     pause(cb) {
+        this.session();
         this.calls.push('player.pause');
         cb(null);
     }
     stop(cb) {
+        this.session();
         this.calls.push('player.stop');
         cb(null);
     }
     seek(s, cb) {
+        this.session();
         this.calls.push(`player.seek ${s}`);
         cb(null);
     }
@@ -328,6 +339,63 @@ describe('cast device', () => {
         await assert.rejects(d.quit(), /^Error: tv: no app is running$/);
         assert.equal(w.calls.length, before, 'nothing was sent');
         d.stop();
+    });
+
+    test('stop: something that plays is stopped; with nothing playing there is nothing to stop; not knowing is a failure', async () => {
+        // it plays: the device is asked, then told to stop
+        const w = world({receiverStatus: {applications: [spotify], volume: {level: 0.5, muted: false}}});
+        const {d} = device(w);
+        await assert.rejects(d.stopMedia(), /^Error: tv is not connected$/, 'before the connection');
+        d.connect();
+        await tick();
+        assert.equal(await d.stopMedia(), true);
+        assert.deepEqual(w.calls.slice(-2), ['player.getStatus', 'player.stop']);
+        // the app is still there, its session is idle or gone: nothing to stop, and the library's
+        // stop() (which throws without a session) is not called
+        for (const mediaStatus of [{playerState: 'IDLE', idleReason: 'FINISHED'}, undefined]) {
+            w.mediaStatus = mediaStatus;
+            assert.equal(await d.stopMedia(), false);
+            assert.equal(w.calls.at(-1), 'player.getStatus');
+        }
+        // paused is not nothing: it is stopped
+        w.mediaStatus = {playerState: 'PAUSED'};
+        assert.equal(await d.stopMedia(), true);
+        // what plays cannot be asked: that is not "nothing plays"
+        w.mediaError = 'Invalid request: INVALID_COMMAND';
+        await assert.rejects(d.stopMedia(), /^Error: Invalid request: INVALID_COMMAND$/);
+        w.mediaError = null;
+        // the idle screen: nothing is sent at all
+        w.clients[0].emit('status', {applications: [backdrop], volume: {level: 0.5, muted: false}});
+        const sent = w.calls.length;
+        assert.equal(await d.stopMedia(), false);
+        assert.equal(w.calls.length, sent);
+        // an app whose media session cannot be joined: whether it plays is not known
+        w.clients[0].emit('status', {applications: [netflix], volume: {level: 0.5, muted: false}});
+        await assert.rejects(d.stopMedia(), /^Error: tv: nothing is playing that can be controlled$/);
+        // gone: not connected is not "nothing plays"
+        d.stop();
+        await assert.rejects(d.stopMedia(), /^Error: tv is not connected$/);
+
+        // connected, and the device has not said yet what runs: not the idle screen
+        const quiet = world({silent: ['status']});
+        const {d: d2} = device(quiet);
+        d2.connect();
+        await tick();
+        assert.equal(d2.connected, true);
+        await assert.rejects(d2.stopMedia(), /^Error: tv: nothing is playing that can be controlled$/);
+        d2.stop();
+
+        // the same after a reconnect: the idle screen of the connection before says nothing now
+        const back = world();
+        const {d: d3} = device(back);
+        d3.connect();
+        await tick();
+        assert.equal(await d3.stopMedia(), false);
+        back.silent = ['status'];
+        back.clients[0].endedByDevice();
+        await until('connected again', () => d3.connected);
+        await assert.rejects(d3.stopMedia(), /^Error: tv: nothing is playing that can be controlled$/);
+        d3.stop();
     });
 
     test('a device that does not give its status after connecting is not online', async () => {
